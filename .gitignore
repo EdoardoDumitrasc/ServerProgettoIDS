@@ -1,0 +1,11 @@
+
+# Credenziali Firebase
+serviceAccountKey.json
+*-firebase-adminsdk-*.json
+
+# Variabili d'ambiente
+.env
+.env.*
+
+# Dipendenze
+node_modules/

@@ -1,59 +1,120 @@
 
 const pool = require('../config/database');
-const bcrypt = require('bcryptjs');
+const adminAuth = require('../config/firebaseAdmin');
 
 async function registrazione(req, res) {
-    try {
-        const { email, password, ruolo } = req.body;
 
-        // Controllo dei dati
-        if (!email || !password || ruolo === undefined) {
+    const authHeader = req.headers.authorization;
+
+    // 1. Controllo presenza token
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+        return res.status(401).json({
+            messaggio: 'Token Firebase mancante'
+        });
+    }
+
+    let client;
+
+    try {
+
+        // 2. Verifica token Firebase
+        const idToken = authHeader.substring(7);
+
+        const decodedToken = await adminAuth.verifyIdToken(idToken);
+
+        const uid = decodedToken.uid;
+        const email = decodedToken.email;
+
+        // 3. Recupero informazioni da Android
+        const {
+            username,
+            nome,
+            cognome,
+            ruolo,
+            telefono
+        } = req.body;
+
+        // 4. Controllo dati obbligatori
+        if (!username || !nome || !cognome || !ruolo || !email) {
             return res.status(400).json({
-                messaggio: 'Inserisci tutti i dati richiesti'
+                messaggio: 'Dati obbligatori mancanti'
             });
         }
 
-        // Controllo del ruolo
-        if (![0, 1].includes(ruolo)) {
+        // 5. Controllo ruolo
+        if (!['studente', 'docente'].includes(ruolo)) {
             return res.status(400).json({
                 messaggio: 'Ruolo non valido'
             });
         }
 
-        // Verifica se l'email è già registrata
-        const risultato = await pool.query(
-            'SELECT id FROM utenti WHERE email = $1',
-            [email]
+        client = await pool.connect();
+
+        await client.query('BEGIN');
+
+        // 6. Inserimento tabella utente
+        await client.query(
+            `INSERT INTO utente
+            (uid, username, nome, cognome, ruolo)
+            VALUES ($1, $2, $3, $4, $5)`,
+            [uid, username, nome, cognome, ruolo]
         );
 
-        if (risultato.rows.length > 0) {
-            return res.status(409).json({
-                messaggio: 'Email già registrata'
-            });
-        }
-
-        // Protezione della password
-        const passwordHash = await bcrypt.hash(password, 10);
-
-        // Inserimento dell'utente nel database
-        const nuovoUtente = await pool.query(
-            `INSERT INTO utenti (email, password, ruolo)
-             VALUES ($1, $2, $3)
-             RETURNING id, email, ruolo`,
-            [email, passwordHash, ruolo]
+        // 7. Inserimento tabella contatto
+        await client.query(
+            `INSERT INTO contatto
+            (uid, email, telefono)
+            VALUES ($1, $2, $3)`,
+            [uid, email, telefono || null]
         );
+
+        await client.query('COMMIT');
 
         return res.status(201).json({
             messaggio: 'Registrazione completata',
-            utente: nuovoUtente.rows[0]
+            uid: uid
         });
 
     } catch (errore) {
+
+        if (client) {
+            await client.query('ROLLBACK');
+        }
+
         console.error('Errore registrazione:', errore);
+
+        if (errore.code === '23505') {
+            return res.status(409).json({
+                messaggio: 'Username o email già utilizzati'
+            });
+        }
+
+        if (errore.code === '23503' ||
+            errore.code === '23514' ||
+            errore.code === '23502') {
+            return res.status(400).json({
+                messaggio: 'Dati non validi per il database'
+            });
+        }
+
+        if (errore.code === 'auth/id-token-expired' ||
+            errore.code === 'auth/argument-error' ||
+            errore.code === 'auth/invalid-id-token') {
+            return res.status(401).json({
+                messaggio: 'Token Firebase non valido o scaduto'
+            });
+        }
 
         return res.status(500).json({
             messaggio: 'Errore durante la registrazione'
         });
+
+    } finally {
+
+        if (client) {
+            client.release();
+        }
+
     }
 }
 
