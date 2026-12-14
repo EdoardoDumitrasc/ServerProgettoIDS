@@ -118,6 +118,44 @@ async function registrazione(req, res) {
     }
 }
 
+
+async function profilo(req, res) {
+    const authHeader = req.headers.authorization;
+
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+        return res.status(401).json({ messaggio: 'Token Firebase mancante' });
+    }
+
+    try {
+        const idToken = authHeader.substring(7);
+        const decodedToken = await adminAuth.verifyIdToken(idToken);
+
+        const risultato = await pool.query(
+            `SELECT u.uid, u.username, u.nome, u.cognome, u.ruolo,
+                    c.email, c.telefono
+               FROM utente u
+               JOIN contatto c ON c.uid = u.uid
+              WHERE u.uid = $1`,
+            [decodedToken.uid]
+        );
+
+        if (risultato.rowCount === 0) {
+            return res.status(404).json({
+                messaggio: 'Profilo utente non trovato nel database'
+            });
+        }
+
+        return res.status(200).json(risultato.rows[0]);
+    } catch (errore) {
+        console.error('Errore recupero profilo:', errore);
+        if (errore.code && errore.code.startsWith('auth/')) {
+            return res.status(401).json({ messaggio: 'Token Firebase non valido o scaduto' });
+        }
+        return res.status(500).json({ messaggio: 'Errore durante il recupero del profilo' });
+    }
+}
+
 module.exports = {
-    registrazione
+    registrazione,
+    profilo
 };
